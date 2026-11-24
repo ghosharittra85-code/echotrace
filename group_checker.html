@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EchoTrace Group Checker</title>
+<style>
+:root{--bg:#fff;--ink:#14202b;--ink2:#4d5b66;--rule:#d5dde2;--good:#1f7a4d;--bad:#b3261e;--accent:#1d5f8a;--surface:#f4f7f8}
+@media (prefers-color-scheme: dark){:root{--bg:#11181d;--ink:#e8eef1;--ink2:#a9b6bd;--rule:#2c3a43;--good:#5fc493;--bad:#ff8a80;--accent:#7cc0ea;--surface:#18222a;color-scheme:dark}}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:760px;margin:0 auto;padding:32px max(16px,env(safe-area-inset-left,0px)) 48px max(16px,env(safe-area-inset-right,0px))}
+h1{font-size:26px;margin:0 0 6px}
+p.lead{color:var(--ink2);margin:0 0 22px}
+.drop{border:2px dashed var(--rule);border-radius:8px;padding:28px 18px;text-align:center;background:var(--surface);cursor:pointer}
+.drop.on{border-color:var(--accent)}
+label.opt{display:block;margin:16px 0 4px;font-weight:600}
+select{font:inherit;padding:6px 8px;border:1px solid var(--rule);border-radius:4px;background:var(--bg);color:var(--ink)}
+.res{margin-top:26px;display:grid;gap:14px}
+.card{border:1px solid var(--rule);border-radius:8px;padding:16px 18px}
+.card h2{font-size:17px;margin:0 0 6px}
+.big{font-size:34px;font-weight:700;line-height:1.1}
+.good{color:var(--good)}.bad{color:var(--bad)}
+.small{color:var(--ink2);font-size:14px}
+table{border-collapse:collapse;width:100%;font-size:14px;margin-top:8px}
+td,th{border-bottom:1px solid var(--rule);padding:5px 6px;text-align:left;vertical-align:top}
+.wrap{overflow-x:auto}
+.err{color:var(--bad)}
+</style>
+</head>
+<body>
+<main>
+<h1>EchoTrace Group Checker</h1>
+<p class="lead">Checks EchoTrace's groups against patient numbers in the file names. Drop the fair-split CSV that EchoTrace saved. Nothing leaves your computer.</p>
+
+<div class="drop" id="drop" tabindex="0" role="button" aria-label="Choose the fair-split CSV">
+  <b>Drop the fair-split CSV here</b><br><span class="small">or click to choose it</span>
+  <input type="file" id="file" accept=".csv" hidden>
+</div>
+
+<label class="opt" for="rule">Where is the patient number in each file name?</label>
+<select id="rule">
+  <option value="first">The first number, e.g. 127 in "127 (19).jpg"</option>
+  <option value="bracket">The number in brackets, e.g. 19 in "127 (19).jpg"</option>
+  <option value="beforeUnderscore">Everything before the first underscore, e.g. P012 in "P012_3.png"</option>
+</select>
+<p class="small">The patient number is combined with the label folder, so patient 98 in "Normal" and patient 98 in "Stroke" count as different people.</p>
+
+<p class="err" id="err" role="alert"></p>
+<div class="res" id="res"></div>
+</main>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+let lastText = '';
+
+function parseCSV(text) {
+  const rows = []; let row = [], field = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) {
+      if (c === '"') { if (text[i + 1] === '"') { field += '"'; i++; } else q = false; }
+      else field += c;
+    } else if (c === '"') q = true;
+    else if (c === ',') { row.push(field); field = ''; }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(field); rows.push(row); row = []; field = ''; }
+    else field += c;
+  }
+  if (field.length || row.length) { row.push(field); rows.push(row); }
+  return rows.filter(r => r.length > 1);
+}
+
+function patientOf(path, rule) {
+  const name = path.split('/').pop();
+  if (rule === 'first') { const m = name.match(/\d+/); return m ? m[0] : null; }
+  if (rule === 'bracket') { const m = name.match(/\((\d+)\)/); return m ? m[1] : null; }
+  const i = name.indexOf('_'); return i > 0 ? name.slice(0, i) : null;
+}
+
+function check(rows, col, rule, ix) {
+  const groups = new Map(); let missing = 0;
+  for (const r of rows) {
+    const p = patientOf(r[ix.file], rule);
+    if (p === null) { missing++; continue; }
+    const who = (ix.label >= 0 ? r[ix.label] + ' ' : '') + p;
+    const g = r[col];
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g).push({ who, file: r[ix.file].split('/').pop() });
+  }
+  const multi = [...groups.values()].filter(v => v.length > 1);
+  const bad = multi.filter(v => new Set(v.map(x => x.who)).size > 1);
+  const largest = Math.max(0, ...[...groups.values()].map(v => v.length));
+  return { nGroups: multi.length, largest, bad, missing };
+}
+
+function card(title, note, s) {
+  const el = document.createElement('div'); el.className = 'card';
+  const n = s.bad.length, imgs = s.bad.reduce((a, v) => a + v.length, 0);
+  let html = `<h2>${title}</h2><p class="small">${note}</p>
+    <div class="big ${n ? 'bad' : 'good'}">${n.toLocaleString()} ${n === 1 ? 'mistake' : 'mistakes'}</div>
+    <p>${n ? `${n.toLocaleString()} of ${s.nGroups.toLocaleString()} groups put more than one patient together (${imgs.toLocaleString()} images in them).` : `None of the ${s.nGroups.toLocaleString()} groups puts two different patients together.`} Largest group: ${s.largest.toLocaleString()} images.</p>`;
+  if (n) {
+    const top = s.bad.slice().sort((a, b) => b.length - a.length).slice(0, 10);
+    html += `<p class="small">The biggest mistakes, so you can check them by eye:</p><div class="wrap"><table><tr><th>Images</th><th>Patients joined (most common first)</th><th>Example files</th></tr>` +
+      top.map(v => {
+        const c = new Map(); v.forEach(x => c.set(x.who, (c.get(x.who) || 0) + 1));
+        const who = [...c].sort((a, b) => b[1] - a[1]);
+        const shown = who.slice(0, 6).map(([w, k]) => `${w} (${k})`).join(', ') + (who.length > 6 ? `, and ${who.length - 6} more` : '');
+        const ex = who.slice(0, 2).map(([w]) => v.find(x => x.who === w).file).join(', ');
+        return `<tr><td>${v.length}</td><td>${shown}</td><td>${ex}</td></tr>`;
+      }).join('') + `</table></div>`;
+  }
+  if (s.missing) html += `<p class="small">${s.missing.toLocaleString()} files had no patient number and were left out.</p>`;
+  el.innerHTML = html;
+  return el;
+}
+
+function run(text) {
+  $('err').textContent = ''; $('res').innerHTML = '';
+  const rows = parseCSV(text);
+  if (rows.length < 2) { $('err').textContent = 'That file looks empty.'; return; }
+  const head = rows[0].map(h => h.trim());
+  const ix = { file: head.indexOf('file'), label: head.indexOf('label'), group: head.indexOf('group'), strict: head.indexOf('strict_group') };
+  if (ix.file < 0 || ix.group < 0) { $('err').textContent = 'This is not an EchoTrace fair-split CSV: it needs "file" and "group" columns.'; return; }
+  const body = rows.slice(1), rule = $('rule').value;
+  $('res').appendChild(card('Looser chains (the "group" column)', 'Joined on overall look alone, as in EchoTrace 2.5 and earlier. Used for the fair split.', check(body, ix.group, rule, ix)));
+  if (ix.strict >= 0) $('res').appendChild(card('Strict chains (the "strict_group" column)', 'Each link also checked in fine detail. New in EchoTrace 2.6. Used for counting.', check(body, ix.strict, rule, ix)));
+  else { const p = document.createElement('p'); p.className = 'small'; p.textContent = 'This CSV has no "strict_group" column, so it came from EchoTrace 2.5 or earlier.'; $('res').appendChild(p); }
+}
+
+async function load(f) { if (!f) return; lastText = await f.text(); run(lastText); }
+const drop = $('drop');
+drop.onclick = () => $('file').click();
+drop.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('file').click(); } };
+$('file').onchange = e => load(e.target.files[0]);
+drop.ondragover = e => { e.preventDefault(); drop.classList.add('on'); };
+drop.ondragleave = () => drop.classList.remove('on');
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove('on'); load(e.dataTransfer.files[0]); };
+$('rule').onchange = () => { if (lastText) run(lastText); };
+</script>
+</body>
+</html>
