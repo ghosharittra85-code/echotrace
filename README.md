@@ -11,7 +11,7 @@ Made by Arittra Ghosh, Bunclody Community College, Ireland, for the Stripe Young
 
 ## Two ways to use it
 
-**1. In a browser (no installation).** Open `index.html` and choose a folder or a .zip. Everything runs on your own computer; no image is uploaded anywhere. The page is version 2.6. The previous version is kept as `index_v2.4.html`, so results made with it can be repeated exactly.
+**1. In a browser (no installation).** Open `index.html` and choose a folder or a .zip. Everything runs on your own computer; no image is uploaded anywhere. The page is version 2.6.1. The previous version is kept as `index_v2.4.html`, so results made with it can be repeated exactly.
 
 **2. From the command line (for researchers and large datasets).** The command-line tool is still version 2.3. Zip files, turned and mirrored copies and checked chains (2.4 to 2.6) are in the browser version only for now.
 

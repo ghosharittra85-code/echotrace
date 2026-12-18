@@ -280,6 +280,7 @@ footer b{color:var(--ink-2)}
   .layout dd{margin-bottom:8px}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+.thumbnote{font-size:12.5px;color:var(--ink-3);margin-top:4px}
 </style>
 </head>
 <body>
@@ -294,7 +295,7 @@ footer b{color:var(--ink-2)}
     <span class="word">EchoTrace</span>
     <span class="tag">Clarity before trust</span>
     <div class="about">
-      <span class="ver">version 2.6</span>
+      <span class="ver">version 2.6.1</span>
       <span class="dot">Runs on your computer</span>
       <a href="https://github.com/ghosharittra85-code/echotrace" target="_blank" rel="noopener">Source code</a>
     </div>
@@ -499,7 +500,7 @@ footer b{color:var(--ink-2)}
 
 <footer>
   <div class="wrap">
-    <p><b>EchoTrace 2.6</b>, made by Arittra Ghosh at Bunclody Community College, Co. Wexford, for the Stripe Young Scientist &amp; Technology Exhibition 2027.</p>
+    <p><b>EchoTrace 2.6.1</b>, made by Arittra Ghosh at Bunclody Community College, Co. Wexford, for the Stripe Young Scientist &amp; Technology Exhibition 2027.</p>
     <p>Free and open source under the MIT licence. <a href="https://github.com/ghosharittra85-code/echotrace" target="_blank" rel="noopener">Source code and instructions</a>. Overlap counts are lower bounds: different-looking images of one patient can be missed.</p>
   </div>
 </footer>
@@ -512,7 +513,7 @@ const ALPHA = 0.01;          // chance a non-copy image is flagged
 const SAMPLE = 200000;       // random pairs used to learn what "unrelated" looks like
 const HASH_T = 8, LEVELS = [0, 4, 8, 12];
 const SHOW = 12, MAX_PAIRS = 100000;
-const VERSION = '2.6';
+const VERSION = '2.6.1';
 const FLOOR = 0.80;   // never flag below this similarity; checked against datasets with known patient IDs
 const DETAIL = 0.70;  // fine-detail check: a verified copy must also match in edges and texture (128x128, detail only).
                       // Knee X-rays of different patients that match overall all score <= 0.61; re-filtered copies score >= 0.87 in 95% of cases.
@@ -860,6 +861,21 @@ function countUp(el, to, fmt, ms = 700) {
 
 /* ---------- run ---------- */
 let objectUrls = [], lastCsv = '', lastFix = '';
+// v2.6.1: a small copy of every picture, made while it is first read, so pairs can still be shown
+// if the original file can't be opened again later (for example while OneDrive syncs a new folder)
+let thumbs = [];
+let REREAD_FAIL = new Set(); // v2.6.1: pictures that could not be opened again for the fine-detail check
+const THUMB = 160, tcv = document.createElement('canvas'), tctx = tcv.getContext('2d');
+function makeThumb(bmp) {
+  return new Promise(res => {
+    try {
+      const k = Math.min(1, THUMB / Math.max(bmp.width, bmp.height));
+      tcv.width = Math.max(1, Math.round(bmp.width * k)); tcv.height = Math.max(1, Math.round(bmp.height * k));
+      tctx.drawImage(bmp, 0, 0, tcv.width, tcv.height);
+      tcv.toBlob(b => res(b ? URL.createObjectURL(b) : null), 'image/jpeg', 0.8);
+    } catch (e) { res(null); }
+  });
+}
 
 async function run(fileList) {
   const files = Array.from(fileList)
@@ -867,6 +883,7 @@ async function run(fileList) {
     .sort((a, b) => a.webkitRelativePath.localeCompare(b.webkitRelativePath, undefined, { numeric: true }));
   if (files.length < 2) throw new Error('That folder has fewer than two images. Choose a folder with PNG, JPEG, BMP, WebP or TIFF files.');
   MASKED = $('mask').checked;
+  thumbs.forEach(u => { if (u) URL.revokeObjectURL(u); }); thumbs = []; REREAD_FAIL = new Set();
 
   $('start').style.display = 'none';
   $('working').classList.add('on');
@@ -883,6 +900,7 @@ async function run(fileList) {
       const bmp = await createImageBitmap(await blobOf(files[i]));
       H.push(readBitmap(bmp, V, kept.length));
       kept.push(files[i]);
+      thumbs.push(await makeThumb(bmp));
       facts.push(fileFacts(files[i], bmp.width, bmp.height));
       if (performance.now() - lastPeek > 110) { drawPeek(bmp, files[i].name); lastPeek = performance.now(); }
       bmp.close();
@@ -1030,7 +1048,7 @@ async function run(fileList) {
   const cache = new Map();
   const getD = async k => {
     let v = cache.get(k);
-    if (!v) { v = await detailVec(kept[k]); if (cache.size > 3000) cache.delete(cache.keys().next().value); cache.set(k, v); }
+    if (!v) { try { v = await detailVec(kept[k]); } catch (err) { REREAD_FAIL.add(k); throw err; } if (cache.size > 3000) cache.delete(cache.keys().next().value); cache.set(k, v); }
     return v;
   };
 
@@ -1220,6 +1238,12 @@ function render(R) {
     subj ? `<span class="pill">Patients from ${how}: <b>${new Set(subj).size.toLocaleString()}</b></span>` : ''
   ];
   $('pills').innerHTML = pills.join('');
+  { // v2.6.1: say so plainly if some pictures could not be opened again
+    let w = $('rereadWarn');
+    if (!w) { w = document.createElement('p'); w.id = 'rereadWarn'; w.className = 'err'; w.setAttribute('role', 'alert'); $('pills').parentNode.insertBefore(w, $('pills')); }
+    w.textContent = REREAD_FAIL.size ? `Warning: ${REREAD_FAIL.size.toLocaleString()} picture${REREAD_FAIL.size === 1 ? '' : 's'} could not be opened again for the fine-detail check, so the verified count and the checked chains may be too low. This usually means the files changed while EchoTrace was working, for example while OneDrive or another sync app was copying a new folder. Move the folder somewhere that is not syncing (for example a folder called Data on drive C), wait a minute, and run EchoTrace again.` : '';
+    w.hidden = !REREAD_FAIL.size;
+  }
 
   // summary windows (v2.5): the findings at a glance; each one jumps to its section
   {
@@ -1399,7 +1423,7 @@ function pairRow(kept, split, subj, p, flagged) {
     const parts = kept[idx].webkitRelativePath.split('/');
     const marker = split[idx] ? `<span class="marker ${split[idx]}">${split[idx]}</span>` : '';
     return `<div class="side ${cls}">
-      <div class="frame"><img ${url ? `src="${url}"` : `data-z="${idx}"`} alt="${esc(kept[idx].name)}"${tf}>${marker}</div>
+      <div class="frame"><img ${url ? `src="${url}"` : `data-z="${idx}"`} data-t="${thumbs[idx] || ''}" alt="${esc(kept[idx].name)}"${tf}>${marker}</div>
       <div class="meta file">${esc(kept[idx].name)}</div>
       <div class="grp">${subj ? 'patient ' + esc(subj[idx]) : esc(parts.slice(0, -1).join('/') || '—')}</div>
     </div>`;
@@ -1408,8 +1432,20 @@ function pairRow(kept, split, subj, p, flagged) {
     `<div class="gap"><div class="gap-bar"></div><div class="gap-n ${flagged ? 'hit' : ''}">${p.r.toFixed(3)}</div>
      <div class="gap-l">pixel similarity${p.turn ? `<br><b>${TURN_NAMES[p.turn]}</b>${css ? ' (shown turned back)' : ''}` : (p.d === null || p.d === undefined ? '' : `<br>hash ${p.d} bits apart`)}</div><div class="gap-bar"></div></div>` +
     side(p.j, 'b');
+  // v2.6.1: if the original picture can't be opened again, show the small copy made while it was first read
+  const useCopy = img => {
+    if (!img.dataset.t || img.src === img.dataset.t) return;
+    img.src = img.dataset.t;
+    const side = img.closest('.side');
+    if (side && !side.querySelector('.thumbnote')) {
+      const note = document.createElement('div'); note.className = 'thumbnote';
+      note.textContent = 'Small copy: the original file could not be opened again.';
+      side.appendChild(note);
+    }
+  };
+  row.querySelectorAll('img').forEach(img => img.addEventListener('error', () => useCopy(img)));
   row.querySelectorAll('img[data-z]').forEach(async img => {
-    try { const u = URL.createObjectURL(await blobOf(kept[+img.dataset.z])); objectUrls.push(u); img.src = u; } catch (e) {}
+    try { const u = URL.createObjectURL(await blobOf(kept[+img.dataset.z])); objectUrls.push(u); img.src = u; } catch (e) { useCopy(img); }
   });
   return row;
 }
